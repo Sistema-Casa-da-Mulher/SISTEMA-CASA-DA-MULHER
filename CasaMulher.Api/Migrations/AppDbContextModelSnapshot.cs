@@ -15,7 +15,7 @@ namespace CasaMulher.Api.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "8.0.26");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
 
             modelBuilder.Entity("CasaMulher.Api.Models.AgendaAgendamento", b =>
                 {
@@ -528,6 +528,9 @@ namespace CasaMulher.Api.Migrations
                     b.Property<int>("AccessFailedCount")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("AdministradoraDaInstalacao")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("Ativo")
                         .HasColumnType("INTEGER");
 
@@ -634,6 +637,10 @@ namespace CasaMulher.Api.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AdministradoraDaInstalacao")
+                        .IsUnique()
+                        .HasFilter("\"AdministradoraDaInstalacao\" = TRUE");
+
                     b.HasIndex("IdentificadorFuncionario")
                         .IsUnique();
 
@@ -660,6 +667,7 @@ namespace CasaMulher.Api.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<DateTime>("AtualizadoEm")
+                        .IsConcurrencyToken()
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Bairro")
@@ -1408,6 +1416,27 @@ namespace CasaMulher.Api.Migrations
                         .IsUnique();
 
                     b.ToTable("ChamadasRegistros", (string)null);
+                });
+
+            modelBuilder.Entity("CasaMulher.Api.Models.CodigoInstalacaoInstitucional", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("ExpiraEm")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Hash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Recuperacao")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("CodigosInstalacao", (string)null);
                 });
 
             modelBuilder.Entity("CasaMulher.Api.Models.Curso", b =>

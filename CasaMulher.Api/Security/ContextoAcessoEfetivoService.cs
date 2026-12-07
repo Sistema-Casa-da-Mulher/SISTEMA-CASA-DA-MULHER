@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using CasaMulher.Api.Data;
 using CasaMulher.Api.Models;
+using CasaMulher.Api.Institucional;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 
@@ -39,13 +40,16 @@ public sealed class ContextoAcessoEfetivoService : IContextoAcessoEfetivoService
 {
     private readonly AppDbContext _dbContext;
     private readonly IMasterUserService _masterUserService;
+    private readonly bool _institucional;
 
     public ContextoAcessoEfetivoService(
         AppDbContext dbContext,
-        IMasterUserService masterUserService)
+        IMasterUserService masterUserService,
+        IWebHostEnvironment? ambiente = null)
     {
         _dbContext = dbContext;
         _masterUserService = masterUserService;
+        _institucional = ambiente?.IsEnvironment(InstalacaoInstitucional.Ambiente) == true;
     }
 
     public async Task<ContextoAcessoEfetivo?> ObterAsync(
@@ -71,6 +75,16 @@ public sealed class ContextoAcessoEfetivoService : IContextoAcessoEfetivoService
         if (usuario is null || !usuario.Ativo)
         {
             return null;
+        }
+
+        if (_institucional)
+        {
+            var perfil = NormalizarPerfil(usuario.Perfil);
+            var canonico = NormalizarIdentificador(usuario.IdentificadorFuncionario);
+            return PerfisAcesso.EhFuncionarioInstitucionalValido(perfil)
+                && perfil == perfilInformado && principal.IsInRole(perfil) && canonico == identificadorInformado
+                ? new ContextoAcessoEfetivo(usuario, perfil, canonico)
+                : null;
         }
 
         var alias = await _dbContext.UserLoginIdentifiers
@@ -158,7 +172,7 @@ public sealed class ContextoAcessoEfetivoService : IContextoAcessoEfetivoService
             return true;
         }
 
-        return await EhEquipeOwnerPrincipalAsync(contexto.Usuario.Id, cancellationToken);
+        return !_institucional && await EhEquipeOwnerPrincipalAsync(contexto.Usuario.Id, cancellationToken);
     }
 
     public async Task<bool> EhSuperAdminInstitucionalAsync(
@@ -192,10 +206,10 @@ public sealed class ContextoAcessoEfetivoService : IContextoAcessoEfetivoService
     private bool EhSuperAdminInstitucional(ContextoAcessoEfetivo contexto)
     {
         return string.Equals(contexto.Perfil, PerfisAcesso.Adm, StringComparison.Ordinal)
-            && string.Equals(
+            && (_institucional ? _masterUserService.EhSuperAdminInstitucional(contexto.Usuario) : string.Equals(
                 contexto.IdentificadorFuncionario,
                 NormalizarIdentificador(_masterUserService.SuperAdminIdentificador),
-                StringComparison.Ordinal);
+                StringComparison.Ordinal));
     }
 
     private Task<bool> EhEquipeOwnerPrincipalAsync(

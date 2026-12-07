@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net.Mail;
 using CasaMulher.Api.Data;
 using CasaMulher.Api.DTOs;
+using CasaMulher.Api.Institucional;
 using CasaMulher.Api.Models;
 using CasaMulher.Api.Security;
 using CasaMulher.Api.Services;
@@ -175,6 +176,12 @@ public class AssistidasController : ControllerBase
 
         var assistida = await ConsultaVisivel(usuario).SingleOrDefaultAsync(a => a.Id == id, cancellationToken);
         if (assistida is null) return NotFound(new { mensagem = "Assistida não encontrada." });
+
+        if ((request.VersaoCadastro is not null || HttpContext.RequestServices?.GetService<InstalacaoInstitucional>() is not null)
+            && request.VersaoCadastro != assistida.AtualizadoEm.Ticks.ToString(CultureInfo.InvariantCulture))
+        {
+            return Conflict(new { mensagem = "Esta ficha foi alterada. Reabra a ficha para conferir a versão atual antes de salvar suas alterações." });
+        }
 
         var erro = Validar(request);
         if (erro is not null) return BadRequest(new { mensagem = erro });
@@ -672,7 +679,8 @@ public class AssistidasController : ControllerBase
             AcessoRestrito = a.AcessoRestrito,
             MotivoRestricao = a.MotivoRestricao,
             CriadoEm = a.CriadoEm,
-            AtualizadoEm = a.AtualizadoEm
+            AtualizadoEm = a.AtualizadoEm,
+            VersaoCadastro = a.AtualizadoEm.Ticks.ToString(CultureInfo.InvariantCulture)
         };
     }
 

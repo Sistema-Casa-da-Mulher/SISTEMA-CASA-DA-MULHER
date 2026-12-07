@@ -1,6 +1,7 @@
 using System.Net;
 using CasaMulher.Api.Data;
 using CasaMulher.Api.DTOs;
+using CasaMulher.Api.Institucional;
 using CasaMulher.Api.Models;
 using CasaMulher.Api.Security;
 using CasaMulher.Api.Services;
@@ -145,6 +146,9 @@ public class ConvitesFuncionariosController : ControllerBase
             request.Cress = null;
         }
 
+        await using var transacao = HttpContext.RequestServices.GetService<InstalacaoInstitucional>() is not null
+            ? await _dbContext.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, HttpContext.RequestAborted)
+            : null;
         var usuarioExistente = await _userManager.FindByEmailAsync(email);
 
         if (usuarioExistente is not null)
@@ -174,6 +178,7 @@ public class ConvitesFuncionariosController : ControllerBase
 
         _dbContext.FuncionariosConvites.Add(convite);
         await _dbContext.SaveChangesAsync();
+        if (transacao is not null) await transacao.CommitAsync(HttpContext.RequestAborted);
 
         // O convite precisa sobreviver a um restart antes que o link seja
         // enviado ao funcionário. Não vincular ao cancelamento da requisição:

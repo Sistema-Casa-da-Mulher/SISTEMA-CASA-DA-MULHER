@@ -128,7 +128,7 @@
 
     // ---------------- inicialização ----------------
     async function iniciar() {
-        if (!CasaMulherAuth.getToken || !CasaMulherAuth.getToken()) return;
+        if (!CasaMulherAuth.estaLogado()) return;
         const r = await api("/me");
         if (!r.ok || !r.corpo) return;
         S.me = r.corpo;

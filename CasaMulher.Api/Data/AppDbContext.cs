@@ -13,6 +13,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>
 
     public DbSet<FuncionarioConvite> FuncionariosConvites => Set<FuncionarioConvite>();
 
+    public DbSet<CodigoInstalacaoInstitucional> CodigosInstalacao => Set<CodigoInstalacaoInstitucional>();
+
     public DbSet<EquipeConvite> EquipeConvites => Set<EquipeConvite>();
 
     public DbSet<EquipeMembro> EquipeMembros => Set<EquipeMembro>();
@@ -117,8 +119,17 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>
     {
         base.OnModelCreating(builder);
 
+        builder.Entity<CodigoInstalacaoInstitucional>(entity =>
+        {
+            entity.ToTable("CodigosInstalacao");
+            entity.Property(c => c.Id).ValueGeneratedNever();
+            entity.Property(c => c.Hash).HasMaxLength(64).IsRequired();
+        });
+
         builder.Entity<ApplicationUser>(entity =>
         {
+            entity.HasIndex(u => u.AdministradoraDaInstalacao).IsUnique()
+                .HasFilter("\"AdministradoraDaInstalacao\" = TRUE");
             entity.HasIndex(user => user.IdentificadorFuncionario)
                 .IsUnique();
 
@@ -467,6 +478,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>
 
         builder.Entity<Assistida>(entity =>
         {
+            entity.Property(a => a.AtualizadoEm).IsConcurrencyToken();
             entity.ToTable("Assistidas");
             entity.HasIndex(a => a.Cpf).IsUnique();
             entity.HasIndex(a => a.Nome);

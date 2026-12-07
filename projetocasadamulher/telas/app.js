@@ -3698,7 +3698,7 @@ function setupPasskeyLogin() {
                 return;
             }
 
-            if (!result.token) {
+            if (!result.token && !(window.CASA_MULHER_INSTITUCIONAL && result.expiraEm)) {
                 throw new Error("Não foi possível concluir o login com chave de acesso.");
             }
 

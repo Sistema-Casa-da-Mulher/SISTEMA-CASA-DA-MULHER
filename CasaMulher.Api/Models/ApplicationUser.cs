@@ -20,6 +20,8 @@ public class ApplicationUser : IdentityUser
 
     public bool Ativo { get; set; } = true;
 
+    public bool AdministradoraDaInstalacao { get; set; }
+
     public bool DeveTrocarSenha { get; set; }
 
     public bool DoisFatoresObrigatorio { get; set; }

@@ -2,6 +2,8 @@ namespace CasaMulher.Api.DTOs;
 
 public class AssistidaRequest
 {
+    public string? VersaoCadastro { get; set; }
+
     public string Nome { get; set; } = string.Empty;
     public string Cpf { get; set; } = string.Empty;
     public string? DataNascimento { get; set; }
@@ -112,5 +114,6 @@ public class AssistidaResponse
     public string? MotivoRestricao { get; set; }
     public DateTime CriadoEm { get; set; }
     public DateTime AtualizadoEm { get; set; }
+    public string VersaoCadastro { get; set; } = string.Empty;
     public string? AvisoSnapshot { get; set; }
 }

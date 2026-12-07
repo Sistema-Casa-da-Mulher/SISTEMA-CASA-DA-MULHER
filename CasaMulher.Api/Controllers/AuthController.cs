@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using CasaMulher.Api.Data;
+using CasaMulher.Api.Institucional;
 using CasaMulher.Api.DTOs;
 using CasaMulher.Api.Models;
 using CasaMulher.Api.Security;
@@ -388,6 +389,11 @@ public partial class AuthController : ControllerBase
                     usuario.Id,
                     $"Autenticador habilitado sem chave configurada para {usuario.IdentificadorFuncionario}. Requer reparo.");
 
+                if (HttpContext.RequestServices.GetService<InstalacaoInstitucional>() is not null)
+                {
+                    return Conflict(new { mensagem = "O autenticador desta conta precisa ser reconfigurado. Procure a administração da Casa." });
+                }
+
                 var masterUser = HttpContext.RequestServices.GetRequiredService<IMasterUserService>();
                 var isOwner = masterUser.EhEquipeOwnerPrincipal(usuario.IdentificadorFuncionario) || string.Equals(usuario.IdentificadorFuncionario, masterUser.SuperAdminIdentificador, StringComparison.OrdinalIgnoreCase);
                 var isStaging = HttpContext.RequestServices.GetRequiredService<IWebHostEnvironment>().IsStaging() || HttpContext.RequestServices.GetRequiredService<IWebHostEnvironment>().IsDevelopment();
@@ -628,8 +634,11 @@ public partial class AuthController : ControllerBase
 
         if (resetar || string.IsNullOrWhiteSpace(chave))
         {
-            await _userManager.ResetAuthenticatorKeyAsync(usuario);
+            var resultado = await _userManager.ResetAuthenticatorKeyAsync(usuario);
+            if (!resultado.Succeeded)
+                return Conflict(new { mensagem = "Não foi possível iniciar o autenticador. Tente novamente." });
             chave = await _userManager.GetAuthenticatorKeyAsync(usuario);
+            await RenovarSessaoInstitucionalAsync(usuario);
         }
 
         if (string.IsNullOrWhiteSpace(chave))
@@ -674,6 +683,7 @@ public partial class AuthController : ControllerBase
 
         usuario.SecuritySetupRequired = false;
         await _userManager.UpdateAsync(usuario);
+        await RenovarSessaoInstitucionalAsync(usuario);
 
         var snapshot = await _securitySnapshot.PersistAsync("security_2fa_enabled", HttpContext.RequestAborted);
 
@@ -1481,6 +1491,17 @@ public partial class AuthController : ControllerBase
             return null;
         }
 
+        if (HttpContext.RequestServices.GetService<InstalacaoInstitucional>() is not null)
+        {
+            var canonical = identificador.ToUpperInvariant();
+            var conta = identificador.Contains('@')
+                ? await _userManager.FindByEmailAsync(identificador)
+                : await _dbContext.Users.SingleOrDefaultAsync(u => u.IdentificadorFuncionario == canonical);
+            return conta is not null && PerfisAcesso.EhFuncionarioInstitucionalValido(conta.Perfil)
+                ? new LoginContexto(conta, conta.Perfil, conta.IdentificadorFuncionario)
+                : null;
+        }
+
         if (identificador.Contains('@'))
         {
             var usuarioPorEmail = await _userManager.FindByEmailAsync(identificador);
@@ -1689,11 +1710,12 @@ public partial class AuthController : ControllerBase
             throw new InvalidOperationException("Configure Jwt:Key para gerar tokens.");
         }
 
+        var idSessao = Guid.NewGuid().ToString();
         var claims = new List<Claim>
         {
             new(JwtRegisteredClaimNames.Sub, usuario.Id),
             new(JwtRegisteredClaimNames.Email, usuario.Email ?? string.Empty),
-            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+            new(JwtRegisteredClaimNames.Jti, idSessao),
             new(ClaimTypes.NameIdentifier, usuario.Id),
             new(ClaimTypes.Name, usuario.NomeCompleto),
             new("perfil", perfilSessao ?? usuario.Perfil),
@@ -1714,7 +1736,23 @@ public partial class AuthController : ControllerBase
             expires: expiraEm,
             signingCredentials: credentials);
 
-        return new JwtEmitido(new JwtSecurityTokenHandler().WriteToken(token), expiraEm);
+        var tokenCodificado = new JwtSecurityTokenHandler().WriteToken(token);
+        var sessoes = HttpContext.RequestServices.GetService<SessoesInstitucionais>();
+        if (sessoes is not null)
+        {
+            sessoes.Encerrar(HttpContext);
+            sessoes.Abrir(HttpContext, idSessao, usuario.SecurityStamp ?? string.Empty, tokenCodificado, expiraEm);
+            return new JwtEmitido(string.Empty, expiraEm);
+        }
+
+        return new JwtEmitido(tokenCodificado, expiraEm);
+    }
+
+    private async Task RenovarSessaoInstitucionalAsync(ApplicationUser usuario)
+    {
+        if (HttpContext.RequestServices.GetService<SessoesInstitucionais>() is null) return;
+        var roles = SelecionarRolesDaSessao(await _userManager.GetRolesAsync(usuario), usuario.Perfil);
+        GerarJwt(usuario, roles, usuario.Perfil, usuario.IdentificadorFuncionario);
     }
 
     private string GerarLoginTemporario(

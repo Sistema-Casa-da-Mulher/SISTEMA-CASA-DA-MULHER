@@ -1,5 +1,6 @@
 using CasaMulher.Api.Data;
 using CasaMulher.Api.DTOs;
+using CasaMulher.Api.Institucional;
 using CasaMulher.Api.Models;
 using CasaMulher.Api.Security;
 using CasaMulher.Api.Services;
@@ -116,7 +117,9 @@ public partial class FuncionariosController : ControllerBase
         }
 
         funcionario.Ativo = false;
-        await _userManager.UpdateAsync(funcionario);
+        var desativacao = await _userManager.UpdateSecurityStampAsync(funcionario);
+        if (!desativacao.Succeeded)
+            return Conflict(new { mensagem = "Não foi possível desativar o funcionário. Atualize a página e tente novamente." });
         await _auditoriaService.RegistrarAsync(
             "FUNCIONARIO_DESATIVADO",
             "ApplicationUser",
@@ -194,24 +197,45 @@ public partial class FuncionariosController : ControllerBase
             return Forbid();
         }
 
+        if (funcionario.AdministradoraDaInstalacao && novoPerfil != PerfisAcesso.Adm)
+        {
+            return Conflict(new { mensagem = "Transfira a administração da instalação para outra ADM antes de alterar este perfil." });
+        }
+
         if (!await _roleManager.RoleExistsAsync(novoPerfil))
         {
             await _roleManager.CreateAsync(new IdentityRole(novoPerfil));
         }
 
         var perfilAnterior = funcionario.Perfil;
+        await using var transacao = HttpContext.RequestServices?.GetService<InstalacaoInstitucional>() is not null
+            ? await _dbContext.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, HttpContext.RequestAborted)
+            : null;
         var rolesAtuais = await _userManager.GetRolesAsync(funcionario);
 
         if (rolesAtuais.Count > 0)
         {
-            await _userManager.RemoveFromRolesAsync(funcionario, rolesAtuais);
+            var removidas = await _userManager.RemoveFromRolesAsync(funcionario, rolesAtuais);
+            if (transacao is not null && !removidas.Succeeded)
+                return Conflict(new { mensagem = "Não foi possível retirar o perfil anterior." });
         }
 
-        await _userManager.AddToRoleAsync(funcionario, novoPerfil);
+        var adicionada = await _userManager.AddToRoleAsync(funcionario, novoPerfil);
+        if (transacao is not null && !adicionada.Succeeded)
+            return Conflict(new { mensagem = "Não foi possível atribuir o perfil indicado." });
 
         funcionario.Perfil = novoPerfil;
         funcionario.DoisFatoresObrigatorio = PerfilExigeDoisFatores(novoPerfil);
-        await _userManager.UpdateAsync(funcionario);
+        if (transacao is null)
+        {
+            await _userManager.UpdateAsync(funcionario);
+        }
+        else
+        {
+            if (!(await _userManager.UpdateSecurityStampAsync(funcionario)).Succeeded)
+                return Conflict(new { mensagem = "Não foi possível atualizar o perfil. Tente novamente." });
+            await transacao.CommitAsync(HttpContext.RequestAborted);
+        }
         await _auditoriaService.RegistrarAsync(
             "PERFIL_ALTERADO",
             "ApplicationUser",

@@ -15,7 +15,8 @@ public sealed class TermoSigiloMiddleware
     private static readonly string[] RotasLiberadas =
     [
         "/api/auth",
-        "/api/termo-sigilo"
+        "/api/termo-sigilo",
+        "/api/sessao/sair"
     ];
 
     private readonly RequestDelegate _next;

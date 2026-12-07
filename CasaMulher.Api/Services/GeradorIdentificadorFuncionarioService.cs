@@ -1,4 +1,5 @@
 using CasaMulher.Api.Data;
+using CasaMulher.Api.Institucional;
 using CasaMulher.Api.Security;
 using Microsoft.EntityFrameworkCore;
 
@@ -7,10 +8,12 @@ namespace CasaMulher.Api.Services;
 public class GeradorIdentificadorFuncionarioService : IFuncionarioIdentificadorService
 {
     private readonly AppDbContext _dbContext;
+    private readonly bool _institucional;
 
-    public GeradorIdentificadorFuncionarioService(AppDbContext dbContext)
+    public GeradorIdentificadorFuncionarioService(AppDbContext dbContext, IWebHostEnvironment? ambiente = null)
     {
         _dbContext = dbContext;
+        _institucional = ambiente?.IsEnvironment(InstalacaoInstitucional.Ambiente) == true;
     }
 
     public async Task<string> GerarProximoAsync(string perfil)
@@ -25,7 +28,7 @@ public class GeradorIdentificadorFuncionarioService : IFuncionarioIdentificadorS
             .Where(convite => convite.IdentificadorFuncionario.StartsWith(prefixoBusca))
             .Select(convite => convite.IdentificadorFuncionario)
             .ToListAsync();
-        var identificadoresConvitesEquipe = await _dbContext.EquipeConvites
+        var identificadoresConvitesEquipe = _institucional ? [] : await _dbContext.EquipeConvites
             .Where(convite => convite.CodigoEquipe.StartsWith(prefixoBusca))
             .Select(convite => convite.CodigoEquipe)
             .ToListAsync();
@@ -46,7 +49,7 @@ public class GeradorIdentificadorFuncionarioService : IFuncionarioIdentificadorS
                 || usuario.NormalizedUserName == identificador);
             var existeConvite = await _dbContext.FuncionariosConvites.AnyAsync(convite =>
                 convite.IdentificadorFuncionario == identificador);
-            var existeConviteEquipe = await _dbContext.EquipeConvites.AnyAsync(convite =>
+            var existeConviteEquipe = !_institucional && await _dbContext.EquipeConvites.AnyAsync(convite =>
                 convite.CodigoEquipe == identificador);
 
             if (!existeUsuario && !existeConvite && !existeConviteEquipe)

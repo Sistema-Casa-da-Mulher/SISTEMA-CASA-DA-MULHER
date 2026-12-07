@@ -4,6 +4,7 @@
     const STORAGE_KEYS = [
         "token",
         "expiraEm",
+        "ultimaInteracaoInstitucional",
         "perfil",
         "email",
         "emailRecuperacao",
@@ -44,7 +45,7 @@
     ];
 
     function getToken() {
-        return localStorage.getItem("token");
+        return window.CASA_MULHER_INSTITUCIONAL ? null : localStorage.getItem("token");
     }
 
     function getPerfil() {
@@ -81,10 +82,15 @@
     }
 
     function estaLogado() {
-        return Boolean(getToken()) && !sessaoExpirada();
+        return (window.CASA_MULHER_INSTITUCIONAL ? Boolean(localStorage.getItem("expiraEm")) : Boolean(getToken()))
+            && !sessaoExpirada();
     }
 
     function sessaoExpirada() {
+        if (window.CASA_MULHER_INSTITUCIONAL) {
+            const ultimaInteracao = Number(localStorage.getItem("ultimaInteracaoInstitucional"));
+            if (ultimaInteracao && Date.now() - ultimaInteracao >= 15 * 60 * 1000) return true;
+        }
         const expiraEm = localStorage.getItem("expiraEm");
 
         if (!expiraEm) {
@@ -171,11 +177,22 @@
             sessionStorage.setItem("mensagemLogin", message);
         }
 
-        window.location.href = "index.html";
+        if (window.CASA_MULHER_INSTITUCIONAL) {
+            fetch("/api/sessao/sair", { method: "POST", keepalive: true })
+                .catch(() => {})
+                .finally(() => { window.location.href = "index.html"; });
+        } else {
+            window.location.href = "index.html";
+        }
     }
 
     function salvarSessao(resultado) {
-        localStorage.setItem("token", resultado.token);
+        if (window.CASA_MULHER_INSTITUCIONAL) {
+            localStorage.removeItem("token");
+            localStorage.setItem("ultimaInteracaoInstitucional", String(Date.now()));
+        } else {
+            localStorage.setItem("token", resultado.token);
+        }
 
         if (resultado.expiraEm) {
             localStorage.setItem("expiraEm", resultado.expiraEm);
@@ -192,6 +209,7 @@
             return;
         }
 
+        if (window.CASA_MULHER_INSTITUCIONAL) return;
         localStorage.setItem("token", tokenOuResultado || "");
         localStorage.removeItem("expiraEm");
     }
@@ -237,12 +255,12 @@
         const headers = new Headers(fetchOptions.headers || {});
         const token = getToken();
 
-        if (!token || sessaoExpirada()) {
+        if (!estaLogado()) {
             logout("Sua sessão expirou por segurança. Faça login novamente.");
             return new Response(null, { status: 401 });
         }
 
-        headers.set("Authorization", `Bearer ${token}`);
+        if (token) headers.set("Authorization", `Bearer ${token}`);
 
         if (fetchOptions.body && typeof fetchOptions.body === "object" && !(fetchOptions.body instanceof FormData)) {
             if (!headers.has("Content-Type")) {
@@ -298,7 +316,7 @@
     async function carregarUsuarioAtual(options) {
         const settings = options || {};
 
-        if (!getToken()) {
+        if (!window.CASA_MULHER_INSTITUCIONAL && !getToken()) {
             if (settings.redirect !== false) {
                 if (window.location.pathname.endsWith("seguranca.html")) {
                     sessionStorage.setItem("redirectAfterLogin", "seguranca.html");
@@ -391,6 +409,21 @@
         }
 
         return usuario;
+    }
+
+    if (window.CASA_MULHER_INSTITUCIONAL) {
+        function conferirInatividade(registrarInteracao) {
+            if (!localStorage.getItem("expiraEm")) return;
+            if (sessaoExpirada()) {
+                logout("Sua sessão expirou por segurança. Faça login novamente.");
+                return;
+            }
+            if (registrarInteracao) localStorage.setItem("ultimaInteracaoInstitucional", String(Date.now()));
+        }
+        window.addEventListener("pointerdown", () => conferirInatividade(true), { passive: true });
+        window.addEventListener("keydown", () => conferirInatividade(true));
+        document.addEventListener("visibilitychange", () => conferirInatividade(false));
+        setInterval(() => conferirInatividade(false), 30000);
     }
 
     window.CasaMulherAuth = {

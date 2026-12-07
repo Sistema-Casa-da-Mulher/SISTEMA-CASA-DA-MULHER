@@ -18,13 +18,13 @@ jobs:
       - name: Instalar .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "8.0.x"
+          dotnet-version: "10.0.x"
 
       - name: Restaurar pacotes
-        run: dotnet restore CasaMulher.Api/CasaMulher.Api.csproj
+        run: dotnet restore CasaMulher.Api.Tests/CasaMulher.Api.Tests.csproj
 
-      - name: Compilar API
-        run: dotnet build CasaMulher.Api/CasaMulher.Api.csproj --configuration Release --no-restore
+      - name: Compilar e testar
+        run: dotnet test CasaMulher.Api.Tests/CasaMulher.Api.Tests.csproj --configuration Release --no-restore
 
   frontend:
     name: Sintaxe do front-end
@@ -63,3 +63,21 @@ jobs:
 
       - name: Checar scripts inline dos HTMLs
         run: node scripts/validar-html-inline.mjs .
+
+  piloto-windows:
+    name: Pacote institucional Windows
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Instalar .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Publicar e testar o pacote
+        shell: pwsh
+        run: |
+          $saida = Join-Path $env:RUNNER_TEMP 'piloto-casa-da-mulher'
+          ./scripts/piloto/publicar.ps1 -Saida $saida
+          $versao = Get-ChildItem -LiteralPath $saida -Directory | Select-Object -First 1
+          ./scripts/piloto/testar-pacote.ps1 -Aplicacao (Join-Path $versao.FullName 'aplicacao') -ComoServico

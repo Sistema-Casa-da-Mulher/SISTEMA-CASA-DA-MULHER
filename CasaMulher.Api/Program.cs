@@ -3,6 +3,7 @@ using System.Threading.RateLimiting;
 using CasaMulher.Api.Data;
 using CasaMulher.Api.Models;
 using CasaMulher.Api.Middleware;
+using CasaMulher.Api.Institucional;
 using CasaMulher.Api.Security;
 using CasaMulher.Api.Services;
 using Fido2NetLib;
@@ -17,16 +18,38 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 
-var builder = WebApplication.CreateBuilder(args);
+var comandoInstitucional = args.SingleOrDefault(arg => arg.StartsWith("--institucional-", StringComparison.Ordinal));
+if (comandoInstitucional == "--institucional-restaurar")
+{
+    var formulario = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(await Console.In.ReadToEndAsync());
+    if (formulario is null || !formulario.TryGetValue("arquivo", out var arquivo)
+        || !formulario.TryGetValue("destino", out var destino) || !formulario.TryGetValue("chave", out var chave))
+        throw new InvalidOperationException("Informe o arquivo, o destino e a chave de recuperação.");
+    BackupInstitucional.Restaurar(arquivo, destino, chave);
+    return;
+}
+var builder = WebApplication.CreateBuilder(args.Where(arg => arg != comandoInstitucional).ToArray());
+var institucional = builder.Environment.IsEnvironment(InstalacaoInstitucional.Ambiente)
+    ? InstalacaoInstitucional.Carregar(builder)
+    : null;
 
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
 builder.Logging.AddDebug();
+if (institucional is not null)
+{
+    builder.Host.UseWindowsService(opcoes => opcoes.ServiceName = InstalacaoInstitucional.NomeServico);
+    builder.Services.AddSingleton(institucional);
+    builder.Services.AddScoped<AdministracaoLocal>();
+    builder.Services.AddSingleton<SessoesInstitucionais>();
+    builder.Services.AddSingleton<BackupInstitucional>();
+    builder.Services.AddHostedService<BackupAutomatico>();
+}
 
 // Add services to the container.
 
-var databaseProvider = builder.Configuration.GetValue("Database:Provider", "Sqlite");
-var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+var databaseProvider = institucional is null ? builder.Configuration.GetValue("Database:Provider", "Sqlite") : "Sqlite";
+var connectionString = institucional?.Conexao ?? builder.Configuration.GetConnectionString("DefaultConnection");
 
 if (builder.Environment.IsStaging()
     && string.Equals(databaseProvider, "Sqlite", StringComparison.OrdinalIgnoreCase))
@@ -88,9 +111,9 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     throw new InvalidOperationException($"Database:Provider invalido: {databaseProvider}.");
 });
 
-builder.Services
-    .AddDataProtection()
-    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(builder.Environment.ContentRootPath, "DataProtectionKeys")));
+var protecaoDados = builder.Services.AddDataProtection()
+    .PersistKeysToFileSystem(new DirectoryInfo(institucional?.Chaves ?? Path.Combine(builder.Environment.ContentRootPath, "DataProtectionKeys")));
+if (institucional is not null) protecaoDados.SetApplicationName("CasaDaMulher.Institutional");
 
 builder.Services
     .AddIdentity<ApplicationUser, IdentityRole>(options =>
@@ -139,6 +162,15 @@ builder.Services
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
             ClockSkew = TimeSpan.Zero
         };
+        if (institucional is not null)
+        {
+            options.Events = new JwtBearerEvents
+            {
+                OnMessageReceived = SessoesInstitucionais.LerCookieAsync,
+                OnTokenValidated = contexto => contexto.HttpContext.RequestServices
+                    .GetRequiredService<SessoesInstitucionais>().ValidarAsync(contexto)
+            };
+        }
     });
 
 // Contas EQP sao amplas apenas em desenvolvimento/homologacao para testes do projeto.
@@ -354,11 +386,15 @@ else
     throw new InvalidOperationException($"Email:Provider invalido: {emailProvider}.");
 }
 
-builder.Services.AddControllers();
+var controladores = builder.Services.AddControllers();
+if (institucional is not null)
+{
+    controladores.ConfigureApplicationPartManager(partes => partes.FeatureProviders.Add(new ControladoresInstitucionais()));
+}
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-    options.KnownNetworks.Clear();
+    options.KnownIPNetworks.Clear();
     options.KnownProxies.Clear();
 });
 // Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
@@ -399,13 +435,36 @@ builder.Services.AddSwaggerGen(options =>
 
 var app = builder.Build();
 
-if (args.Contains("--validate-hml-snapshot-crypto", StringComparer.OrdinalIgnoreCase))
+if (comandoInstitucional is not null)
+{
+    if (institucional is null) throw new InvalidOperationException("Comando exclusivo da instalação institucional.");
+    if (comandoInstitucional == "--institucional-preparar")
+    {
+        await institucional.PrepararBancoAsync(app.Services);
+    }
+    else if (comandoInstitucional is "--institucional-backup" or "--institucional-backup-atualizacao")
+    {
+        var diretorioBackup = app.Configuration["Institutional:BackupDirectory"];
+        var destinoBackup = comandoInstitucional == "--institucional-backup-atualizacao" && !string.IsNullOrWhiteSpace(diretorioBackup)
+            ? Path.Combine(diretorioBackup, "pre-atualizacao")
+            : null;
+        Console.WriteLine(app.Services.GetRequiredService<BackupInstitucional>().Criar(destinoBackup));
+    }
+    else
+    {
+        await using var escopo = app.Services.CreateAsyncScope();
+        Environment.ExitCode = await escopo.ServiceProvider.GetRequiredService<AdministracaoLocal>().ExecutarAsync(comandoInstitucional);
+    }
+    return;
+}
+
+if (institucional is null && args.Contains("--validate-hml-snapshot-crypto", StringComparer.OrdinalIgnoreCase))
 {
     ValidarSnapshotCrypto();
     return;
 }
 
-if (args.Contains("--repair-owner-security", StringComparer.OrdinalIgnoreCase))
+if (institucional is null && args.Contains("--repair-owner-security", StringComparer.OrdinalIgnoreCase))
 {
     var scope = app.Services.CreateScope();
     var recoveryService = scope.ServiceProvider.GetRequiredService<OwnerRecoveryService>();
@@ -439,9 +498,10 @@ if (args.Contains("--repair-owner-security", StringComparer.OrdinalIgnoreCase))
     return;
 }
 
-var renderGateEnabled = bool.TryParse(app.Configuration["ENABLE_RENDER_GITHUB_GATE"], out var explicitGateValue)
-    ? explicitGateValue
-    : app.Configuration.GetValue<bool?>("RenderAccessGate:Enabled") ?? app.Environment.IsStaging();
+var renderGateEnabled = institucional is null &&
+    (bool.TryParse(app.Configuration["ENABLE_RENDER_GITHUB_GATE"], out var explicitGateValue)
+        ? explicitGateValue
+        : app.Configuration.GetValue<bool?>("RenderAccessGate:Enabled") ?? app.Environment.IsStaging());
 app.Logger.LogInformation(
     "Inicializando CasaMulher.Api em {Environment}; GitHub Gate ativo={GateAtivo}.",
     app.Environment.EnvironmentName,
@@ -460,7 +520,11 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
-if (app.Environment.IsDevelopment() || app.Environment.IsStaging())
+if (institucional is not null)
+{
+    await institucional.PrepararBancoAsync(app.Services);
+}
+else if (app.Environment.IsDevelopment() || app.Environment.IsStaging())
 {
     if (app.Environment.IsStaging() && isSqlite)
     {
@@ -544,20 +608,82 @@ if (app.Environment.IsDevelopment() || app.Environment.IsStaging())
     }
 }
 
-var runDemoSeed = app.Configuration.GetValue("Seed:RunDemoData", app.Environment.IsDevelopment());
+var runDemoSeed = institucional is null && app.Configuration.GetValue("Seed:RunDemoData", app.Environment.IsDevelopment());
 
 if (runDemoSeed)
 {
     await AuthDbSeeder.SeedAsync(app.Services);
 }
 
-app.UseForwardedHeaders();
-app.UseMiddleware<RenderAccessGateMiddleware>();
+if (institucional is null)
+{
+    app.UseForwardedHeaders();
+    app.UseMiddleware<RenderAccessGateMiddleware>();
+}
+else
+{
+    app.Use(async (contexto, proximo) =>
+    {
+        if (!contexto.Request.IsHttps
+            || !string.Equals(contexto.Request.Host.Host, institucional.Endereco.IdnHost, StringComparison.OrdinalIgnoreCase)
+            || (contexto.Request.Host.Port ?? 443) != institucional.Endereco.Port)
+        {
+            contexto.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+
+        if (InstalacaoInstitucional.ArquivoLegado(contexto.Request.Path.Value))
+        {
+            contexto.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        if (contexto.Request.IsHttps && string.Equals(contexto.Request.Path.Value, "/config.js", StringComparison.OrdinalIgnoreCase))
+        {
+            contexto.Response.Headers.CacheControl = "no-store";
+            contexto.Response.ContentType = "application/javascript; charset=utf-8";
+            await contexto.Response.WriteAsync("window.CASA_MULHER_INSTITUCIONAL = true; window.API_BASE_URL = window.location.origin;");
+            return;
+        }
+
+        if (contexto.Request.Path.StartsWithSegments("/api")
+            && !HttpMethods.IsGet(contexto.Request.Method) && !HttpMethods.IsHead(contexto.Request.Method)
+            && !HttpMethods.IsOptions(contexto.Request.Method)
+            && !string.Equals(contexto.Request.Headers.Origin, institucional.Endereco.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase))
+        {
+            contexto.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
+        try
+        {
+            await proximo(contexto);
+        }
+        catch (DbUpdateConcurrencyException) when (!contexto.Response.HasStarted)
+        {
+            contexto.Response.StatusCode = StatusCodes.Status409Conflict;
+            await contexto.Response.WriteAsJsonAsync(new { mensagem = "O registro mudou durante a operação. Reabra a tela e tente de novo." });
+        }
+        catch (Exception erro) when (!contexto.Response.HasStarted
+            && (erro as Microsoft.Data.Sqlite.SqliteException ?? erro.InnerException as Microsoft.Data.Sqlite.SqliteException)
+                is { SqliteErrorCode: 5 or 6 or 13 } sqlite)
+        {
+            var semEspaco = sqlite.SqliteErrorCode == 13;
+            contexto.Response.StatusCode = semEspaco ? StatusCodes.Status507InsufficientStorage : StatusCodes.Status503ServiceUnavailable;
+            await contexto.Response.WriteAsJsonAsync(new
+            {
+                mensagem = semEspaco
+                    ? "O disco do computador principal está cheio. Avise a administração."
+                    : "O banco está ocupado. Confira se a alteração já aparece e tente novamente se precisar."
+            });
+        }
+    });
+}
 app.UseHttpsRedirection();
 
 var telasPath = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "..", "projetocasadamulher", "telas"));
 
-if (Directory.Exists(telasPath))
+if (institucional is null && Directory.Exists(telasPath))
 {
     var telasFileProvider = new PhysicalFileProvider(telasPath);
     app.UseStaticFiles(new StaticFileOptions
@@ -591,11 +717,40 @@ app.UseRouting();
 app.UseCors("FrontendLocal");
 app.UseRateLimiter();
 app.UseAuthentication();
+if (institucional is not null)
+{
+    app.Use(async (contexto, proximo) =>
+    {
+        var rota = contexto.Request.Path;
+        if (SessoesInstitucionais.ConfiguracaoPendente(contexto) && rota.StartsWithSegments("/api")
+            && !rota.StartsWithSegments("/api/auth") && !rota.StartsWithSegments("/api/termo-sigilo")
+            && rota.Value != "/api/sessao/sair")
+        {
+            contexto.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await contexto.Response.WriteAsJsonAsync(new { erro = "SEGURANCA_PENDENTE", mensagem = "Configure o autenticador em Segurança para continuar." });
+            return;
+        }
+        await proximo(contexto);
+    });
+}
 app.UseAuthorization();
 app.UseMiddleware<TermoSigiloMiddleware>();
 
-app.MapGet("/", () => Results.Redirect("/equipe.html"));
 app.MapControllers();
+if (institucional is not null)
+{
+    app.MapPost("/api/sessao/sair", (HttpContext contexto, SessoesInstitucionais sessoes) =>
+    {
+        sessoes.Encerrar(contexto);
+        return Results.NoContent();
+    });
+    app.MapGet("/", () => Results.Redirect("/index.html"));
+    app.MapGet("/estado-instalacao", () => Results.NoContent());
+}
+else
+{
+    app.MapGet("/", () => Results.Redirect("/equipe.html"));
+}
 
 app.Run();
 

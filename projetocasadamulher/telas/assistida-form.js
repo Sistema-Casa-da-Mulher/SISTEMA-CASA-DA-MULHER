@@ -132,6 +132,7 @@
 
     function ler(form) {
         return {
+            versaoCadastro: form.dataset.versaoCadastro || null,
             nome: valor(form, "nome") || "",
             cpf: somenteDigitos(valor(form, "cpf")),
             dataNascimento: valor(form, "dataNascimento") || null,
@@ -167,6 +168,7 @@
     }
 
     function preencher(form, a) {
+        form.dataset.versaoCadastro = a.versaoCadastro || "";
         const set = function (id, v) {
             const el = campo(form, id);
             if (!el) return;
@@ -195,6 +197,7 @@
     }
 
     function limpar(form) {
+        delete form.dataset.versaoCadastro;
         form.reset();
         atualizarEstados(form);
     }

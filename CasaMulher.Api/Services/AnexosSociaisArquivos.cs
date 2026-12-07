@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using CasaMulher.Api.Data;
 using CasaMulher.Api.Models;
+using CasaMulher.Api.Institucional;
 using Microsoft.EntityFrameworkCore;
 
 namespace CasaMulher.Api.Services;
@@ -36,6 +37,14 @@ public sealed class AnexosSociaisArquivos
 
     public AnexosSociaisArquivos(IConfiguration configuration, IWebHostEnvironment environment, ILogger<AnexosSociaisArquivos> logger)
     {
+        if (environment.IsEnvironment(InstalacaoInstitucional.Ambiente))
+        {
+            _chave = Convert.FromBase64String(configuration["Institutional:AttachmentKey"]
+                ?? throw new InvalidOperationException("Configure a chave de anexos da instalação."));
+            LimiteTotalBytes = checked(configuration.GetValue<long>("Institutional:AttachmentLimitMb", 4096) * 1024 * 1024);
+            return;
+        }
+
         var configurada = configuration["ANEXOS_CRYPTO_KEY"];
         if (string.IsNullOrWhiteSpace(configurada)) configurada = configuration["HML_DB_SNAPSHOT_KEY"];
 
