@@ -92,12 +92,6 @@ public class AnexosSociaisController : ControllerBase
         var (validado, erro) = AnexosSociaisArquivos.Validar(arquivo.FileName, dados);
         if (validado is null) return BadRequest(new { mensagem = erro });
 
-        var totalGuardado = await _dbContext.AnexosSociais.SumAsync(a => (long?)a.TamanhoBytes, cancellationToken) ?? 0;
-        if (totalGuardado + dados.Length > _arquivos.LimiteTotalBytes)
-        {
-            return BadRequest(new { mensagem = "O espaço para anexos do sistema está cheio. Avise a coordenação do projeto." });
-        }
-
         var anexo = new AnexoSocial
         {
             ProntuarioSocialId = prontuario.Id,
@@ -115,8 +109,10 @@ public class AnexosSociaisController : ControllerBase
             CriadoEm = DateTime.UtcNow,
             Conteudo = new AnexoSocialConteudo { Dados = _arquivos.Criptografar(dados) }
         };
-        _dbContext.AnexosSociais.Add(anexo);
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        if (!await _arquivos.TentarGuardarAsync(_dbContext, anexo, cancellationToken))
+        {
+            return BadRequest(new { mensagem = AnexosSociaisArquivos.MensagemEspacoCheio });
+        }
 
         await _auditoria.RegistrarAsync(
             "SOCIAL_ANEXO_ENVIADO",

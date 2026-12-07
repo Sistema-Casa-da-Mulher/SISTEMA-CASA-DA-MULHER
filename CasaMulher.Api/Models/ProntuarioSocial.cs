@@ -263,9 +263,13 @@ public class AnexoSocial
 {
     public int Id { get; set; }
 
-    public int ProntuarioSocialId { get; set; }
+    public int? ProntuarioSocialId { get; set; }
 
     public ProntuarioSocial? Prontuario { get; set; }
+
+    public int? AssistidaId { get; set; }
+
+    public Assistida? Assistida { get; set; }
 
     public int? AtendimentoSocialId { get; set; }
 
@@ -361,6 +365,8 @@ public static class MetaSocialSituacao
 
 public static class AnexoSocialVisibilidade
 {
+    public const string Recepcao = "recepcao";
+
     /// <summary>Só o Serviço Social (com as mesmas regras do prontuário).</summary>
     public const string ServicoSocial = "servico_social";
 

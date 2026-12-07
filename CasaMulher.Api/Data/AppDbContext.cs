@@ -852,7 +852,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>
 
         builder.Entity<AnexoSocial>(entity =>
         {
-            entity.ToTable("AnexosSociais");
+            entity.ToTable("AnexosSociais", tabela => tabela.HasCheckConstraint("CK_AnexosSociais_Vinculo",
+                """("ProntuarioSocialId" IS NOT NULL AND "AssistidaId" IS NULL) OR ("ProntuarioSocialId" IS NULL AND "AtendimentoSocialId" IS NULL AND "AssistidaId" IS NOT NULL)"""));
             entity.HasIndex(a => a.ProntuarioSocialId);
             entity.Property(a => a.Tipo).IsRequired().HasMaxLength(30);
             entity.Property(a => a.Descricao).HasMaxLength(200);
@@ -874,6 +875,11 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>
             entity.HasOne(a => a.Atendimento)
                 .WithMany()
                 .HasForeignKey(a => a.AtendimentoSocialId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(a => a.Assistida)
+                .WithMany()
+                .HasForeignKey(a => a.AssistidaId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 

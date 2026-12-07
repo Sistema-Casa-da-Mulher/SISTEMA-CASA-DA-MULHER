@@ -23,6 +23,9 @@ namespace CasaMulher.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("AssistidaId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int?>("AtendimentoSocialId")
                         .HasColumnType("INTEGER");
 
@@ -72,7 +75,7 @@ namespace CasaMulher.Api.Migrations
                         .HasMaxLength(160)
                         .HasColumnType("TEXT");
 
-                    b.Property<int>("ProntuarioSocialId")
+                    b.Property<int?>("ProntuarioSocialId")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Sha256")
@@ -95,11 +98,16 @@ namespace CasaMulher.Api.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AssistidaId");
+
                     b.HasIndex("AtendimentoSocialId");
 
                     b.HasIndex("ProntuarioSocialId");
 
-                    b.ToTable("AnexosSociais", (string)null);
+                    b.ToTable("AnexosSociais", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AnexosSociais_Vinculo", "(\"ProntuarioSocialId\" IS NOT NULL AND \"AssistidaId\" IS NULL) OR (\"ProntuarioSocialId\" IS NULL AND \"AtendimentoSocialId\" IS NULL AND \"AssistidaId\" IS NOT NULL)");
+                        });
                 });
 
             modelBuilder.Entity("CasaMulher.Api.Models.AnexoSocialConteudo", b =>
@@ -2617,6 +2625,11 @@ namespace CasaMulher.Api.Migrations
 
             modelBuilder.Entity("CasaMulher.Api.Models.AnexoSocial", b =>
                 {
+                    b.HasOne("CasaMulher.Api.Models.Assistida", "Assistida")
+                        .WithMany()
+                        .HasForeignKey("AssistidaId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("CasaMulher.Api.Models.AtendimentoSocial", "Atendimento")
                         .WithMany()
                         .HasForeignKey("AtendimentoSocialId")
@@ -2625,8 +2638,9 @@ namespace CasaMulher.Api.Migrations
                     b.HasOne("CasaMulher.Api.Models.ProntuarioSocial", "Prontuario")
                         .WithMany("Anexos")
                         .HasForeignKey("ProntuarioSocialId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Assistida");
 
                     b.Navigation("Atendimento");
 

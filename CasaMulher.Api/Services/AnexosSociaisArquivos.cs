@@ -1,12 +1,15 @@
 using System.Security.Cryptography;
 using System.Text;
+using CasaMulher.Api.Data;
+using CasaMulher.Api.Models;
+using Microsoft.EntityFrameworkCore;
 
 namespace CasaMulher.Api.Services;
 
 public sealed record ArquivoAnexoValidado(string NomeArquivo, string ContentType, string Extensao);
 
 /// <summary>
-/// Validação e criptografia dos anexos do Serviço Social.
+/// Validação, criptografia e armazenamento dos anexos do Serviço Social e da Recepção.
 /// O arquivo fica no banco (o disco do Render gratuito é apagado a cada deploy), cifrado com
 /// AES-256-GCM, o mesmo esquema do snapshot do banco (<see cref="HmlDbSnapshotCrypto"/>).
 /// A chave é ANEXOS_CRYPTO_KEY ou, se ela não existir, a mesma HML_DB_SNAPSHOT_KEY do snapshot.
@@ -17,6 +20,7 @@ public sealed class AnexosSociaisArquivos
     public const long TamanhoMaximoBytes = 5 * 1024 * 1024;
 
     public const string MensagemTipoInvalido = "Envie só PDF, JPG ou PNG.";
+    public const string MensagemEspacoCheio = "O espaço para anexos do sistema está cheio. Avise a coordenação do projeto.";
 
     private static readonly byte[] Magic = Encoding.ASCII.GetBytes("CMANX01");
 
@@ -67,6 +71,18 @@ public sealed class AnexosSociaisArquivos
     /// </summary>
     public long LimiteTotalBytes { get; }
 
+    public async Task<bool> TentarGuardarAsync(AppDbContext dbContext, AnexoSocial anexo, CancellationToken cancellationToken)
+    {
+        await using var transacao = await dbContext.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        var totalGuardado = await dbContext.AnexosSociais.SumAsync(a => (long?)a.TamanhoBytes, cancellationToken) ?? 0;
+        if (totalGuardado + anexo.TamanhoBytes > LimiteTotalBytes) return false;
+
+        dbContext.AnexosSociais.Add(anexo);
+        await dbContext.SaveChangesAsync(cancellationToken);
+        await transacao.CommitAsync(cancellationToken);
+        return true;
+    }
+
     /// <summary>Confere extensão, tamanho e assinatura do arquivo (os primeiros bytes), não só o nome.</summary>
     public static (ArquivoAnexoValidado? Arquivo, string? Erro) Validar(string? nomeOriginal, byte[] dados)
     {
@@ -102,6 +118,7 @@ public sealed class AnexosSociaisArquivos
         if (limpo.Length <= 160) return limpo;
 
         var extensao = Path.GetExtension(limpo);
+        if (extensao.Length >= 160) return "documento";
         return limpo[..(160 - extensao.Length)] + extensao;
     }
 

@@ -12,6 +12,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -140,6 +142,11 @@ public sealed class ServicoSocialTests : IAsyncLifetime
 
     private AnexosSociaisController Anexos(UsuarioAtuante u, long limite = long.MaxValue) => new(
         _db, new AssistidasService(_db, NullLogger<AssistidasService>.Instance), new ServicoSocialAcessoService(_db), Arquivos(limite),
+        new AuditoriaFalsa(_auditoria), Snapshot())
+    { ControllerContext = Contexto(u) };
+
+    private AnexosRecepcaoController AnexosRecepcao(UsuarioAtuante u) => new(
+        _db, new AssistidasService(_db, NullLogger<AssistidasService>.Instance), Arquivos(),
         new AuditoriaFalsa(_auditoria), Snapshot())
     { ControllerContext = Contexto(u) };
 
@@ -297,6 +304,87 @@ public sealed class ServicoSocialTests : IAsyncLifetime
         var lista = (AnexosCompartilhadosResponse)((OkObjectResult)(await Anexos(JurResponsavel).Listar(_assistidaId, default)).Result!).Value!;
         Assert.Equal(equipe, Assert.Single(lista.Anexos).Id);
         Assert.Null(lista.NumeroProntuario);
+    }
+
+    [Fact]
+    public async Task RecepcaoGerenciaAnexosPorFichaMesmoSemProntuarioSocial()
+    {
+        var outra = new Assistida { Nome = "Outra ficha", Cpf = "12345678909" };
+        _db.Assistidas.Add(outra);
+        await _db.SaveChangesAsync();
+
+        var recepcao = AnexosRecepcao(Recepcao);
+        Assert.Equal(200, Status(await recepcao.Enviar(_assistidaId, Arquivo("rg.pdf", Pdf), "rg", "Frente", default)));
+        Assert.Empty(_db.ProntuariosSociais);
+        var anexo = await _db.AnexosSociais.AsNoTracking().Include(a => a.Conteudo).SingleAsync();
+        Assert.Equal(_assistidaId, anexo.AssistidaId);
+        Assert.Null(anexo.ProntuarioSocialId);
+        Assert.False(Pdf.SequenceEqual(anexo.Conteudo!.Dados));
+        Assert.Equal(Pdf, Assert.IsType<FileContentResult>(await recepcao.Baixar(_assistidaId, anexo.Id, true, default)).FileContents);
+        Assert.Equal(404, Status(await recepcao.Baixar(outra.Id, anexo.Id, false, default)));
+        Assert.Contains("rg.pdf", Json(Assert.IsType<OkObjectResult>(await recepcao.Listar(_assistidaId, default)).Value));
+        Assert.DoesNotContain("rg.pdf", Json(Assert.IsType<OkObjectResult>(await recepcao.Listar(outra.Id, default)).Value));
+
+        Assert.Equal(200, Status(await recepcao.Excluir(_assistidaId, anexo.Id, new ExcluirAnexoRequest { Motivo = "Arquivo incorreto" }, default)));
+        Assert.Equal(404, Status(await recepcao.Baixar(_assistidaId, anexo.Id, false, default)));
+        Assert.True((await _db.AnexosSociais.AsNoTracking().SingleAsync()).Excluido);
+        Assert.Contains("RECEPCAO_ANEXO_ENVIADO", _auditoria);
+        Assert.Contains("RECEPCAO_ANEXO_VISUALIZADO", _auditoria);
+        Assert.Contains("RECEPCAO_ANEXO_EXCLUIDO", _auditoria);
+    }
+
+    [Fact]
+    public async Task AnexosDaRecepcaoRespeitamAsRestricoesDaFichaEDoProntuario()
+    {
+        await AtendimentoAsync(Social1);
+        var socialId = await AnexarAsync();
+        var recepcao = AnexosRecepcao(Recepcao);
+        Assert.Equal(404, Status(await recepcao.Baixar(_assistidaId, socialId, false, default)));
+        Assert.DoesNotContain("rg.pdf", Json(Assert.IsType<OkObjectResult>(await recepcao.Listar(_assistidaId, default)).Value));
+        Assert.IsType<ForbidResult>(await AnexosRecepcao(Social1).Listar(_assistidaId, default));
+
+        Assert.Equal(400, Status(await recepcao.Enviar(_assistidaId, Arquivo("png-como-pdf.pdf", Png), "rg", null, default)));
+        Assert.Equal(200, Status(await recepcao.Enviar(_assistidaId, Arquivo("recepcao.pdf", Pdf), "rg", null, default)));
+        var recepcaoId = await _db.AnexosSociais.Where(a => a.AssistidaId == _assistidaId).Select(a => a.Id).SingleAsync();
+        Assert.Equal(404, Status(await Anexos(Social1).Baixar(recepcaoId, false, default)));
+
+        var assistida = await _db.Assistidas.SingleAsync(a => a.Id == _assistidaId);
+        assistida.AcessoRestrito = true;
+        await _db.SaveChangesAsync();
+        Assert.Equal(404, Status(await recepcao.Listar(_assistidaId, default)));
+        Assert.Equal(404, Status(await recepcao.Baixar(_assistidaId, recepcaoId, false, default)));
+        Assert.Equal(404, Status(await recepcao.Enviar(_assistidaId, Arquivo("rg.pdf", Pdf), "rg", null, default)));
+    }
+
+    [Fact]
+    public async Task MigracaoDosAnexosPreservaOsArquivosDoServicoSocial()
+    {
+        await using var conexao = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        await conexao.OpenAsync();
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(conexao).Options);
+        var migrador = db.GetService<IMigrator>();
+        await migrador.MigrateAsync("20261107154408_ServicoSocial");
+
+        var assistida = new Assistida { Nome = "Ficha anterior", Cpf = "12345678909" };
+        var prontuario = new ProntuarioSocial { Assistida = assistida, Numero = "SOC-2026-000001", Ano = 2026, Sequencial = 1 };
+        db.ProntuariosSociais.Add(prontuario);
+        await db.SaveChangesAsync();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "AnexosSociais" ("Id", "ProntuarioSocialId", "Tipo", "NomeArquivo", "ContentType",
+                "TamanhoBytes", "Sha256", "Visibilidade", "AutorUserId", "AutorIdentificador", "AutorNome", "CriadoEm", "Excluido")
+            VALUES (1, {prontuario.Id}, 'rg', 'social.pdf', 'application/pdf',
+                {Pdf.Length}, {AnexosSociaisArquivos.Hash(Pdf)}, 'servico_social', 'social', 'SOC-1', 'Social', {DateTime.UtcNow}, 0)
+            """);
+        var cifrado = Arquivos().Criptografar(Pdf);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "AnexosSociaisConteudos" ("AnexoSocialId", "Dados") VALUES (1, {cifrado})
+            """);
+
+        await migrador.MigrateAsync();
+        var anterior = await db.AnexosSociais.AsNoTracking().Include(a => a.Conteudo).SingleAsync();
+        Assert.Null(anterior.AssistidaId);
+        Assert.Equal(prontuario.Id, anterior.ProntuarioSocialId);
+        Assert.Equal(Pdf, Arquivos().Descriptografar(anterior.Conteudo!.Dados));
     }
 
     [Fact]
