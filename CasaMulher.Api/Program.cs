@@ -28,7 +28,16 @@ if (comandoInstitucional == "--institucional-restaurar")
     BackupInstitucional.Restaurar(arquivo, destino, chave);
     return;
 }
-var builder = WebApplication.CreateBuilder(args.Where(arg => arg != comandoInstitucional).ToArray());
+var argumentosWeb = args.Where(arg => arg != comandoInstitucional).ToArray();
+#if PACOTE_INSTITUCIONAL
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = argumentosWeb,
+    EnvironmentName = InstalacaoInstitucional.Ambiente
+});
+#else
+var builder = WebApplication.CreateBuilder(argumentosWeb);
+#endif
 var institucional = builder.Environment.IsEnvironment(InstalacaoInstitucional.Ambiente)
     ? InstalacaoInstitucional.Carregar(builder)
     : null;
@@ -595,6 +604,7 @@ catch (Exception ex)
     app.Logger.LogWarning(ex, "Migração dos cursos para o banco não pôde ser concluída agora.");
 }
 
+#if !PACOTE_INSTITUCIONAL
 // Conta de teste compartilhada do Serviço Social (antes dos convites demo, que reservam IDs).
 if (app.Environment.IsDevelopment() || app.Environment.IsStaging())
 {
@@ -614,6 +624,7 @@ if (runDemoSeed)
 {
     await AuthDbSeeder.SeedAsync(app.Services);
 }
+#endif
 
 if (institucional is null)
 {

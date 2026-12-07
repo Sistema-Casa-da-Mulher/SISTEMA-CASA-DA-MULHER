@@ -16,6 +16,9 @@ $app = Join-Path $pasta 'aplicacao'
 & $Dotnet publish (Join-Path $raiz 'CasaMulher.Api/CasaMulher.Api.csproj') -c Release -r win-x64 --self-contained true -p:InstitutionalPackage=true "-p:Version=$Versao" -o $app
 if ($LASTEXITCODE -ne 0) { throw 'Falha ao publicar a aplicação.' }
 
+[IO.File]::WriteAllText((Join-Path $app 'appsettings.json'), '{"Logging":{"LogLevel":{"Default":"Warning"}}}')
+$marcador = Join-Path $app 'wwwroot/.gitkeep'
+if (Test-Path -LiteralPath $marcador) { Remove-Item -LiteralPath $marcador -Force }
 $arquivos = @('piloto.ps1', 'Instalar Casa da Mulher.cmd')
 foreach ($arquivo in $arquivos) {
     $origem = Join-Path $PSScriptRoot $arquivo
@@ -32,5 +35,6 @@ if (Test-Path -LiteralPath $zip) { throw "Já existe um pacote $Versao nesta pas
 Compress-Archive -Path (Join-Path $pasta '*') -DestinationPath $zip -CompressionLevel Fastest
 $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
 [IO.File]::WriteAllText("$zip.sha256", "$hash  $([IO.Path]::GetFileName($zip))")
+& (Join-Path $PSScriptRoot 'auditar-pacote.ps1') -Pacote $zip
 Write-Output $zip
 Write-Output "SHA-256 $hash"

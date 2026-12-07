@@ -23,7 +23,12 @@
   </ItemGroup>
 
   <PropertyGroup Condition="'$(InstitutionalPackage)' == 'true'">
-    <PilotLegacyFiles>..\projetocasadamulher\telas\equipe*;..\projetocasadamulher\telas\owner-recovery*;..\projetocasadamulher\telas\portal-eqp*;..\projetocasadamulher\telas\ide-rascunhos\**\*</PilotLegacyFiles>
+    <DefineConstants>$(DefineConstants);PACOTE_INSTITUCIONAL</DefineConstants>
+    <DebugType>none</DebugType>
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    <CompressionEnabled>false</CompressionEnabled>
+    <IsTransformWebConfigDisabled>true</IsTransformWebConfigDisabled>
+    <PilotLegacyFiles>..\projetocasadamulher\telas\equipe*;..\projetocasadamulher\telas\owner-recovery*;..\projetocasadamulher\telas\portal-eqp*;..\projetocasadamulher\telas\ide-rascunhos\**\*;..\projetocasadamulher\telas\dev-status.json;..\projetocasadamulher\telas\**\.gitkeep</PilotLegacyFiles>
   </PropertyGroup>
 
   <ItemGroup>
@@ -36,6 +41,7 @@
 
   <ItemGroup Condition="'$(InstitutionalPackage)' == 'true'">
     <Content Update="appsettings.*.json" CopyToPublishDirectory="Never" />
+    <Compile Remove="Data/AuthDbSeeder.cs;Data/ContaTesteServicoSocialSeeder.cs" />
   </ItemGroup>
 
 

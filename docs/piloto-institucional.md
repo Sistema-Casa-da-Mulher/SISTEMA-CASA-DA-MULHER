@@ -26,3 +26,9 @@ O piloto técnico usa somente dados fictícios. A entrada de dados reais depende
 - O teste do pacote publicado roda em Windows com banco persistente descartável, inicia e reinicia o serviço com uma conta restrita do Windows, entra em HTTPS, abre a tela no Chrome quando disponível, cria a primeira ADM, rejeita o código reutilizado, confirma 2FA e termo de sigilo, bloqueia uma edição desatualizada e revoga a sessão ao sair.
 - Uma segunda instância abriu o banco restaurado, autenticou a ADM e recuperou a ficha e o anexo. O SHA-256 do arquivo recuperado conferiu com o original. O ensaio de recuperação administrativa também verificou a revogação da sessão anterior.
 - A validação em máquinas distintas deve conferir o instalador gráfico em Windows limpo, o certificado nos clientes, o cenário sem internet, passkeys, atualização e retorno de versão, a recuperação em outro PC e os fluxos profissionais da tabela acima.
+
+## Distribuição do 0.9.0
+
+O pacote de distribuição executa em modo institucional. A publicação exclui os inicializadores da conta de teste e dos dados de demonstração, configurações de desenvolvimento, símbolos de depuração e metadados das ferramentas de desenvolvimento. O script de auditoria verifica o SHA-256, os arquivos esperados e padrões de credenciais e caminhos particulares nos textos e no binário principal. O SHA-256 permite conferir a integridade do ZIP. O pacote é distribuído sem assinatura digital.
+
+O `piloto-checklist.md` acompanha o roteiro para os testes independentes. Use `piloto-relato.md` para registrar cada problema, dificuldade ou sugestão. Envie capturas somente com dados fictícios.
